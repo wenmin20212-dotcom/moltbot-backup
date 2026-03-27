@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { handleChatEvent, loadChatHistory, type ChatEventPayload, type ChatState } from "./chat.ts";
+import { shouldReloadHistoryForFinalEvent } from "../chat-event-reload.ts";
 
 function createState(overrides: Partial<ChatState> = {}): ChatState {
   return {
@@ -15,6 +16,9 @@ function createState(overrides: Partial<ChatState> = {}): ChatState {
     client: null,
     connected: true,
     lastError: null,
+    settings: {
+      chatSimpleMode: false,
+    },
     sessionKey: "main",
     ...overrides,
   };
@@ -494,6 +498,50 @@ describe("handleChatEvent", () => {
   });
 });
 
+describe("shouldReloadHistoryForFinalEvent", () => {
+  it("reloads history for assistant finals from foreign runs", () => {
+    const payload: ChatEventPayload = {
+      runId: "run-whatsapp",
+      sessionKey: "agent:main:main",
+      state: "final",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "Reply from WhatsApp-triggered run" }],
+      },
+    };
+
+    expect(shouldReloadHistoryForFinalEvent(payload, "run-chat-ui")).toBe(true);
+  });
+
+  it("reloads history for assistant finals when there is no active local run", () => {
+    const payload: ChatEventPayload = {
+      runId: "run-whatsapp",
+      sessionKey: "agent:main:main",
+      state: "final",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "Reply from background channel run" }],
+      },
+    };
+
+    expect(shouldReloadHistoryForFinalEvent(payload, null)).toBe(true);
+  });
+
+  it("does not reload history for assistant finals from the active local run", () => {
+    const payload: ChatEventPayload = {
+      runId: "run-chat-ui",
+      sessionKey: "agent:main:main",
+      state: "final",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "Reply from the current chat run" }],
+      },
+    };
+
+    expect(shouldReloadHistoryForFinalEvent(payload, "run-chat-ui")).toBe(false);
+  });
+});
+
 describe("loadChatHistory", () => {
   it("filters NO_REPLY assistant messages from history", async () => {
     const messages = [
@@ -545,6 +593,7 @@ describe("loadChatHistory", () => {
         { role: "user", content: [{ type: "text", text: "NO_REPLY" }] },
       ],
       thinkingLevel: "low",
+      simpleMode: true,
     });
     const state = createState({
       connected: true,
@@ -562,6 +611,7 @@ describe("loadChatHistory", () => {
       { role: "user", content: [{ type: "text", text: "NO_REPLY" }] },
     ]);
     expect(state.chatThinkingLevel).toBe("low");
+    expect(state.settings?.chatSimpleMode).toBe(true);
     expect(state.chatLoading).toBe(false);
     expect(state.lastError).toBeNull();
   });

@@ -36,6 +36,7 @@ export const ChatSendParamsSchema = Type.Object(
     sessionKey: NonEmptyString,
     message: Type.String(),
     thinking: Type.Optional(Type.String()),
+    simpleMode: Type.Optional(Type.Boolean()),
     deliver: Type.Optional(Type.Boolean()),
     attachments: Type.Optional(Type.Array(Type.Unknown())),
     timeoutMs: Type.Optional(Type.Integer({ minimum: 0 })),

@@ -83,6 +83,8 @@ export type RunEmbeddedPiAgentParams = {
   suppressToolErrorWarnings?: boolean;
   /** Bootstrap context mode for workspace file injection. */
   bootstrapContextMode?: "full" | "lightweight";
+  /** Override the built-in system prompt shape for this run. */
+  promptMode?: "full" | "minimal" | "none";
   /** Run kind hint for context mode behavior. */
   bootstrapContextRunKind?: "default" | "heartbeat" | "cron";
   /** Seen bootstrap truncation warning signatures for this session (once mode dedupe). */

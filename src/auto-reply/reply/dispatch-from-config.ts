@@ -93,6 +93,16 @@ const resolveSessionStoreEntry = (
   }
 };
 
+const isSlashCommandContext = (ctx: FinalizedMsgContext): boolean => {
+  const candidates = [
+    typeof ctx.CommandBody === "string" ? ctx.CommandBody : undefined,
+    typeof ctx.BodyForCommands === "string" ? ctx.BodyForCommands : undefined,
+    typeof ctx.RawBody === "string" ? ctx.RawBody : undefined,
+    typeof ctx.Body === "string" ? ctx.Body : undefined,
+  ];
+  return candidates.some((value) => typeof value === "string" && value.trim().startsWith("/"));
+};
+
 export type DispatchFromConfigResult = {
   queuedFinal: boolean;
   counts: Record<ReplyDispatchKind, number>;
@@ -168,6 +178,15 @@ export async function dispatchReplyFromConfig(params: {
   const acpDispatchSessionKey = sessionStoreEntry.sessionKey ?? sessionKey;
   const inboundAudio = isInboundAudioContext(ctx);
   const sessionTtsAuto = normalizeTtsAutoMode(sessionStoreEntry.entry?.ttsAuto);
+  const replyOptions =
+    sessionStoreEntry.entry?.simpleMode === true && !isSlashCommandContext(ctx)
+      ? {
+          ...params.replyOptions,
+          disableTools: true,
+          bootstrapContextMode: "lightweight" as const,
+          promptMode: "none" as const,
+        }
+      : params.replyOptions;
   const hookRunner = getGlobalHookRunner();
 
   // Extract message context for hooks (plugin and internal)
@@ -345,7 +364,7 @@ export async function dispatchReplyFromConfig(params: {
       originatingTo,
       shouldSendToolSummaries,
       bypassForCommand: bypassAcpForCommand,
-      onReplyStart: params.replyOptions?.onReplyStart,
+      onReplyStart: replyOptions?.onReplyStart,
       recordProcessed,
       markIdle,
     });
@@ -372,8 +391,8 @@ export async function dispatchReplyFromConfig(params: {
       return { ...payload, text: undefined };
     };
     const typing = resolveRunTypingPolicy({
-      requestedPolicy: params.replyOptions?.typingPolicy,
-      suppressTyping: params.replyOptions?.suppressTyping === true || shouldSuppressTyping,
+      requestedPolicy: replyOptions?.typingPolicy,
+      suppressTyping: replyOptions?.suppressTyping === true || shouldSuppressTyping,
       originatingChannel,
       systemEvent: shouldRouteToOriginating,
     });
@@ -381,7 +400,7 @@ export async function dispatchReplyFromConfig(params: {
     const replyResult = await (params.replyResolver ?? getReplyFromConfig)(
       ctx,
       {
-        ...params.replyOptions,
+        ...replyOptions,
         typingPolicy: typing.typingPolicy,
         suppressTyping: typing.suppressTyping,
         onToolResult: (payload: ReplyPayload) => {
@@ -459,7 +478,7 @@ export async function dispatchReplyFromConfig(params: {
         originatingTo,
         shouldSendToolSummaries,
         bypassForCommand: false,
-        onReplyStart: params.replyOptions?.onReplyStart,
+        onReplyStart: replyOptions?.onReplyStart,
         recordProcessed,
         markIdle,
       });

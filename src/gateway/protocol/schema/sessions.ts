@@ -54,6 +54,7 @@ export const SessionsPatchParamsSchema = Type.Object(
     thinkingLevel: Type.Optional(Type.Union([NonEmptyString, Type.Null()])),
     verboseLevel: Type.Optional(Type.Union([NonEmptyString, Type.Null()])),
     reasoningLevel: Type.Optional(Type.Union([NonEmptyString, Type.Null()])),
+    simpleMode: Type.Optional(Type.Union([Type.Boolean(), Type.Null()])),
     responseUsage: Type.Optional(
       Type.Union([
         Type.Literal("off"),

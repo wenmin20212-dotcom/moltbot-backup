@@ -277,6 +277,7 @@ function handleTerminalChatEvent(
 }
 
 function handleChatGatewayEvent(host: GatewayHost, payload: ChatEventPayload | undefined) {
+  const activeRunIdBeforeEvent = host.chatRunId;
   if (payload?.sessionKey) {
     setLastActiveSessionKey(
       host as unknown as Parameters<typeof setLastActiveSessionKey>[0],
@@ -285,7 +286,7 @@ function handleChatGatewayEvent(host: GatewayHost, payload: ChatEventPayload | u
   }
   const state = handleChatEvent(host as unknown as OpenClawApp, payload);
   handleTerminalChatEvent(host, payload, state);
-  if (state === "final" && shouldReloadHistoryForFinalEvent(payload)) {
+  if (state === "final" && shouldReloadHistoryForFinalEvent(payload, activeRunIdBeforeEvent)) {
     void loadChatHistory(host as unknown as OpenClawApp);
   }
 }

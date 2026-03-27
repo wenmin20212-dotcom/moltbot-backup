@@ -136,6 +136,26 @@ describe("gateway sessions patch", () => {
     expect(entry.reasoningLevel).toBe("off");
   });
 
+  test("persists simpleMode=true and clears it with null", async () => {
+    const enabled = expectPatchOk(
+      await runPatch({
+        patch: { key: MAIN_SESSION_KEY, simpleMode: true },
+      }),
+    );
+    expect(enabled.simpleMode).toBe(true);
+
+    const store: Record<string, SessionEntry> = {
+      [MAIN_SESSION_KEY]: enabled,
+    };
+    const cleared = expectPatchOk(
+      await runPatch({
+        store,
+        patch: { key: MAIN_SESSION_KEY, simpleMode: null },
+      }),
+    );
+    expect(cleared.simpleMode).toBeUndefined();
+  });
+
   test("clears reasoningLevel when patch sets null", async () => {
     const store: Record<string, SessionEntry> = {
       [MAIN_SESSION_KEY]: { reasoningLevel: "stream" } as SessionEntry,

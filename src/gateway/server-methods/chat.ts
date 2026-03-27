@@ -1,7 +1,13 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { CURRENT_SESSION_VERSION } from "@mariozechner/pi-coding-agent";
-import { resolveSessionAgentId } from "../../agents/agent-scope.js";
+import {
+  resolveAgentDir,
+  resolveAgentWorkspaceDir,
+  resolveSessionAgentId,
+} from "../../agents/agent-scope.js";
+import { runEmbeddedPiAgent } from "../../agents/pi-embedded-runner/run.js";
 import { resolveThinkingDefault } from "../../agents/model-selection.js";
 import { resolveAgentTimeoutMs } from "../../agents/timeout.js";
 import { dispatchInboundMessage } from "../../auto-reply/dispatch.js";
@@ -9,7 +15,7 @@ import { createReplyDispatcher } from "../../auto-reply/reply/reply-dispatcher.j
 import type { MsgContext } from "../../auto-reply/templating.js";
 import { isSilentReplyText, SILENT_REPLY_TOKEN } from "../../auto-reply/tokens.js";
 import { createReplyPrefixOptions } from "../../channels/reply-prefix.js";
-import { resolveSessionFilePath } from "../../config/sessions.js";
+import { resolveAndPersistSessionFile, resolveSessionFilePath } from "../../config/sessions.js";
 import { jsonUtf8Bytes } from "../../infra/json-utf8-bytes.js";
 import { resolveSendPolicy } from "../../sessions/send-policy.js";
 import { parseAgentSessionKey } from "../../sessions/session-key-utils.js";
@@ -114,6 +120,10 @@ export function sanitizeChatSendMessageInput(
     return { ok: false, error: "message must not contain null bytes" };
   }
   return { ok: true, message: stripDisallowedChatControlChars(normalized) };
+}
+
+function isSlashCommandMessage(message: string): boolean {
+  return message.trim().startsWith("/");
 }
 
 function truncateChatHistoryText(text: string): { text: string; truncated: boolean } {
@@ -573,6 +583,24 @@ function broadcastChatFinal(params: {
   params.context.agentRunSeq.delete(params.runId);
 }
 
+function readLatestAssistantTranscriptMessage(params: {
+  sessionId: string;
+  storePath: string | undefined;
+  sessionFile?: string;
+}): Record<string, unknown> | undefined {
+  const messages = readSessionMessages(params.sessionId, params.storePath, params.sessionFile);
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (!message || typeof message !== "object") {
+      continue;
+    }
+    if ((message as { role?: unknown }).role === "assistant") {
+      return message as Record<string, unknown>;
+    }
+  }
+  return undefined;
+}
+
 function broadcastChatError(params: {
   context: Pick<GatewayRequestContext, "broadcast" | "nodeSendToSession" | "agentRunSeq">;
   runId: string;
@@ -654,6 +682,7 @@ export const chatHandlers: GatewayRequestHandlers = {
       messages: bounded.messages,
       thinkingLevel,
       verboseLevel,
+      simpleMode: entry?.simpleMode === true,
     });
   },
   "chat.abort": ({ params, respond, context }) => {
@@ -743,6 +772,7 @@ export const chatHandlers: GatewayRequestHandlers = {
       sessionKey: string;
       message: string;
       thinking?: string;
+      simpleMode?: boolean;
       deliver?: boolean;
       attachments?: Array<{
         type?: string;
@@ -790,7 +820,7 @@ export const chatHandlers: GatewayRequestHandlers = {
       }
     }
     const rawSessionKey = p.sessionKey;
-    const { cfg, entry, canonicalKey: sessionKey } = loadSessionEntry(rawSessionKey);
+    const { cfg, entry, storePath, store, canonicalKey: sessionKey } = loadSessionEntry(rawSessionKey);
     const timeoutMs = resolveAgentTimeoutMs({
       cfg,
       overrideMs: p.timeoutMs,
@@ -858,11 +888,129 @@ export const chatHandlers: GatewayRequestHandlers = {
       };
       respond(true, ackPayload, undefined, { runId: clientRunId });
 
+      const sessionAgentId = resolveSessionAgentId({
+        sessionKey,
+        config: cfg,
+      });
       const trimmedMessage = parsedMessage.trim();
       const injectThinking = Boolean(
         p.thinking && trimmedMessage && !trimmedMessage.startsWith("/"),
       );
       const commandBody = injectThinking ? `/think ${p.thinking} ${parsedMessage}` : parsedMessage;
+      const simpleModeEnabled =
+        (p.simpleMode === true || entry?.simpleMode === true) &&
+        !isSlashCommandMessage(parsedMessage);
+      if (simpleModeEnabled) {
+        const sessionId = entry?.sessionId ?? crypto.randomUUID();
+        const resolvedSession = await resolveAndPersistSessionFile({
+          sessionId,
+          sessionKey,
+          sessionStore: store,
+          storePath,
+          sessionEntry: entry ? { ...entry, sessionId, updatedAt: now } : { sessionId, updatedAt: now },
+          agentId: sessionAgentId,
+          sessionsDir: path.dirname(storePath),
+          activeSessionKey: sessionKey,
+        });
+        const activeRun = context.chatAbortControllers.get(clientRunId);
+        if (activeRun) {
+          activeRun.sessionId = resolvedSession.sessionEntry.sessionId;
+        }
+        const sessionModel = resolveSessionModelRef(
+          cfg,
+          resolvedSession.sessionEntry,
+          sessionAgentId,
+        );
+
+        void runEmbeddedPiAgent({
+          sessionId: resolvedSession.sessionEntry.sessionId,
+          sessionKey,
+          agentId: sessionAgentId,
+          sessionFile: resolvedSession.sessionFile,
+          workspaceDir: resolveAgentWorkspaceDir(cfg, sessionAgentId),
+          agentDir: resolveAgentDir(cfg, sessionAgentId),
+          config: cfg,
+          prompt: parsedMessage,
+          images: parsedImages.length > 0 ? parsedImages : undefined,
+          provider: sessionModel.provider,
+          model: sessionModel.model,
+          disableTools: true,
+          bootstrapContextMode: "lightweight",
+          promptMode: "none",
+          timeoutMs,
+          runId: clientRunId,
+          abortSignal: abortController.signal,
+          onPartialReply: ({ text }) => {
+            if (typeof text === "string" && text.length > 0) {
+              context.chatRunBuffers.set(clientRunId, text);
+            }
+          },
+        })
+          .then((result) => {
+            const transcriptMessage = readLatestAssistantTranscriptMessage({
+              sessionId: resolvedSession.sessionEntry.sessionId,
+              storePath,
+              sessionFile: resolvedSession.sessionFile,
+            });
+            const fallbackText = result.payloads
+              ?.map((payload) => payload.text?.trim() ?? "")
+              .filter(Boolean)
+              .join("\n\n")
+              .trim();
+            const message =
+              transcriptMessage ??
+              (fallbackText
+                ? {
+                    role: "assistant",
+                    content: [{ type: "text", text: fallbackText }],
+                    timestamp: Date.now(),
+                  }
+                : undefined);
+            broadcastChatFinal({
+              context,
+              runId: clientRunId,
+              sessionKey: rawSessionKey,
+              message,
+            });
+            setGatewayDedupeEntry({
+              dedupe: context.dedupe,
+              key: `chat:${clientRunId}`,
+              entry: {
+                ts: Date.now(),
+                ok: true,
+                payload: { runId: clientRunId, status: "ok" as const },
+              },
+            });
+          })
+          .catch((err) => {
+            const error = errorShape(ErrorCodes.UNAVAILABLE, String(err));
+            setGatewayDedupeEntry({
+              dedupe: context.dedupe,
+              key: `chat:${clientRunId}`,
+              entry: {
+                ts: Date.now(),
+                ok: false,
+                payload: {
+                  runId: clientRunId,
+                  status: "error" as const,
+                  summary: String(err),
+                },
+                error,
+              },
+            });
+            broadcastChatError({
+              context,
+              runId: clientRunId,
+              sessionKey: rawSessionKey,
+              errorMessage: String(err),
+            });
+          })
+          .finally(() => {
+            context.chatAbortControllers.delete(clientRunId);
+            context.chatRunBuffers.delete(clientRunId);
+          });
+        return;
+      }
       const clientInfo = client?.connect?.client;
       const shouldDeliverExternally = p.deliver === true;
       const routeChannelCandidate = normalizeMessageChannel(
@@ -948,10 +1096,7 @@ export const chatHandlers: GatewayRequestHandlers = {
         GatewayClientScopes: client?.connect?.scopes,
       };
 
-      const agentId = resolveSessionAgentId({
-        sessionKey,
-        config: cfg,
-      });
+      const agentId = sessionAgentId;
       const { onModelSelected, ...prefixOptions } = createReplyPrefixOptions({
         cfg,
         agentId,
