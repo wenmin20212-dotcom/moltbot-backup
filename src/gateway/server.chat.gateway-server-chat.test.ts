@@ -367,6 +367,7 @@ describe("gateway server chat", () => {
           main: {
             sessionId: "sess-main",
             updatedAt: Date.now(),
+            simpleMode: true,
           },
         },
       });
@@ -385,13 +386,18 @@ describe("gateway server chat", () => {
       }
       await fs.writeFile(path.join(historyDir, "sess-main.jsonl"), lines.join("\n"), "utf-8");
 
-      const defaultRes = await rpcReq<{ messages?: unknown[] }>(ws, "chat.history", {
-        sessionKey: "main",
-      });
+      const defaultRes = await rpcReq<{ messages?: unknown[]; simpleMode?: boolean }>(
+        ws,
+        "chat.history",
+        {
+          sessionKey: "main",
+        },
+      );
       expect(defaultRes.ok).toBe(true);
       const defaultMsgs = defaultRes.payload?.messages ?? [];
       expect(defaultMsgs.length).toBe(200);
       expect(extractFirstTextBlock(defaultMsgs[0])).toBe("m100");
+      expect(defaultRes.payload?.simpleMode).toBe(true);
     } finally {
       testState.agentConfig = undefined;
       testState.sessionStorePath = undefined;

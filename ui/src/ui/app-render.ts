@@ -1039,6 +1039,7 @@ export function renderApp(state: AppViewState) {
                 error: state.lastError,
                 sessions: state.sessionsResult,
                 focusMode: chatFocus,
+                simpleMode: Boolean(state.settings.chatSimpleMode),
                 onRefresh: () => {
                   state.resetToolStream();
                   return Promise.all([loadChatHistory(state), refreshChatAvatar(state)]);
@@ -1051,6 +1052,32 @@ export function renderApp(state: AppViewState) {
                     ...state.settings,
                     chatFocusMode: !state.settings.chatFocusMode,
                   });
+                },
+                onToggleSimpleMode: () => {
+                  if (state.onboarding) {
+                    return;
+                  }
+                  const previous = Boolean(state.settings.chatSimpleMode);
+                  const next = !previous;
+                  state.applySettings({
+                    ...state.settings,
+                    chatSimpleMode: next,
+                  });
+                  if (!state.client || !state.connected) {
+                    return;
+                  }
+                  void state.client
+                    .request("sessions.patch", {
+                      key: state.sessionKey,
+                      simpleMode: next,
+                    })
+                    .catch((err) => {
+                      state.applySettings({
+                        ...state.settings,
+                        chatSimpleMode: previous,
+                      });
+                      state.lastError = String(err);
+                    });
                 },
                 onChatScroll: (event) => state.handleChatScroll(event),
                 onDraftChange: (next) => (state.chatMessage = next),

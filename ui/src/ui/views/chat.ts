@@ -55,6 +55,7 @@ export type ChatProps = {
   sessions: SessionsListResult | null;
   // Focus mode
   focusMode: boolean;
+  simpleMode?: boolean;
   // Sidebar state
   sidebarOpen?: boolean;
   sidebarContent?: string | null;
@@ -71,6 +72,7 @@ export type ChatProps = {
   // Event handlers
   onRefresh: () => void;
   onToggleFocusMode: () => void;
+  onToggleSimpleMode?: () => void;
   onDraftChange: (next: string) => void;
   onSend: () => void;
   onAbort?: () => void;
@@ -250,12 +252,17 @@ export function renderChat(props: ChatProps) {
   };
 
   const hasAttachments = (props.attachments?.length ?? 0) > 0;
+  const simpleMode = Boolean(props.simpleMode);
   const composePlaceholder = props.connected
     ? hasAttachments
       ? "Add a message or paste more images..."
       : "Message (↩ to send, Shift+↩ for line breaks, paste images)"
     : "Connect to the gateway to start chatting…";
 
+  const effectiveComposePlaceholder =
+    simpleMode && props.connected && !hasAttachments
+      ? "Simple LLM chat (no agent/tools context)"
+      : composePlaceholder;
   const splitRatio = props.splitRatio ?? 0.6;
   const sidebarOpen = Boolean(props.sidebarOpen && props.onCloseSidebar);
   const thread = html`
@@ -454,10 +461,26 @@ export function renderChat(props: ChatProps) {
                 props.onDraftChange(target.value);
               }}
               @paste=${(e: ClipboardEvent) => handlePaste(e, props)}
-              placeholder=${composePlaceholder}
+              placeholder=${effectiveComposePlaceholder}
             ></textarea>
           </label>
           <div class="chat-compose__actions">
+            ${
+              props.onToggleSimpleMode
+                ? html`
+                  <button
+                    class="btn"
+                    type="button"
+                    ?disabled=${!props.connected}
+                    aria-pressed=${String(simpleMode)}
+                    @click=${props.onToggleSimpleMode}
+                    title="Send directly to the LLM with minimal context"
+                  >
+                    ${simpleMode ? "Simple mode: On" : "Simple mode"}
+                  </button>
+                `
+                : nothing
+            }
             <button
               class="btn"
               ?disabled=${!props.connected || (!canAbort && props.sending)}

@@ -520,6 +520,7 @@ export const sessionsHandlers: GatewayRequestHandlers = {
         thinkingLevel: entry?.thinkingLevel,
         verboseLevel: entry?.verboseLevel,
         reasoningLevel: entry?.reasoningLevel,
+        simpleMode: entry?.simpleMode,
         responseUsage: entry?.responseUsage,
         model: resolvedModel.model,
         modelProvider: resolvedModel.provider,

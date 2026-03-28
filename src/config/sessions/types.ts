@@ -96,6 +96,7 @@ export type SessionEntry = {
   thinkingLevel?: string;
   verboseLevel?: string;
   reasoningLevel?: string;
+  simpleMode?: boolean;
   elevatedLevel?: string;
   ttsAuto?: TtsAutoMode;
   execHost?: string;

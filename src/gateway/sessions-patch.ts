@@ -192,6 +192,15 @@ export async function applySessionsPatchToStore(params: {
     }
   }
 
+  if ("simpleMode" in patch) {
+    const raw = patch.simpleMode;
+    if (raw === null) {
+      delete next.simpleMode;
+    } else if (raw !== undefined) {
+      next.simpleMode = raw === true;
+    }
+  }
+
   if ("responseUsage" in patch) {
     const raw = patch.responseUsage;
     if (raw === null) {

@@ -42,6 +42,10 @@ export type GetReplyOptions = {
   heartbeatModelOverride?: string;
   /** Controls bootstrap workspace context injection (default: full). */
   bootstrapContextMode?: "full" | "lightweight";
+  /** Disable tool access for this run. */
+  disableTools?: boolean;
+  /** Override system prompt mode for this run. */
+  promptMode?: "full" | "minimal" | "none";
   /** If true, suppress tool error warning payloads for this run. */
   suppressToolErrorWarnings?: boolean;
   onPartialReply?: (payload: ReplyPayload) => Promise<void> | void;

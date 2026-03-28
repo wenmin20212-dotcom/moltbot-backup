@@ -1,3 +1,6 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AcpRuntimeError } from "../../acp/runtime/errors.js";
 import type { OpenClawConfig } from "../../config/config.js";
@@ -257,6 +260,88 @@ describe("dispatchReplyFromConfig", () => {
 
     expect(mocks.routeReply).not.toHaveBeenCalled();
     expect(dispatcher.sendFinalReply).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies session simpleMode defaults to reply runs", async () => {
+    setNoAbort();
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-dispatch-"));
+    const storePath = path.join(dir, "sessions.json");
+    await fs.writeFile(
+      storePath,
+      JSON.stringify({
+        "agent:main:main": {
+          sessionId: "sess-main",
+          updatedAt: Date.now(),
+          simpleMode: true,
+        },
+      }),
+      "utf-8",
+    );
+
+    try {
+      const cfg = { session: { store: storePath } } as OpenClawConfig;
+      const dispatcher = createDispatcher();
+      const ctx = buildTestCtx({
+        Provider: "whatsapp",
+        Surface: "whatsapp",
+        SessionKey: "agent:main:main",
+        BodyForAgent: "hello",
+      });
+
+      const replyResolver = async (_ctx: MsgContext, opts?: GetReplyOptions) => {
+        expect(opts?.disableTools).toBe(true);
+        expect(opts?.bootstrapContextMode).toBe("lightweight");
+        expect(opts?.promptMode).toBe("none");
+        return { text: "hi" } satisfies ReplyPayload;
+      };
+
+      await dispatchReplyFromConfig({ ctx, cfg, dispatcher, replyResolver });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("skips session simpleMode defaults for slash commands", async () => {
+    setNoAbort();
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-dispatch-"));
+    const storePath = path.join(dir, "sessions.json");
+    await fs.writeFile(
+      storePath,
+      JSON.stringify(
+        {
+          main: {
+            sessionId: "sess-main",
+            updatedAt: Date.now(),
+            simpleMode: true,
+          },
+        },
+        null,
+        2,
+      ),
+      "utf-8",
+    );
+
+    try {
+      const cfg = { session: { store: storePath } } as OpenClawConfig;
+      const dispatcher = createDispatcher();
+      const ctx = buildTestCtx({
+        SessionKey: "main",
+        Body: "/context list",
+        BodyForCommands: "/context list",
+        CommandBody: "/context list",
+      });
+
+      const replyResolver = async (_ctx: MsgContext, opts?: GetReplyOptions) => {
+        expect(opts?.disableTools).not.toBe(true);
+        expect(opts?.bootstrapContextMode).not.toBe("lightweight");
+        expect(opts?.promptMode).not.toBe("none");
+        return { text: "hi" } satisfies ReplyPayload;
+      };
+
+      await dispatchReplyFromConfig({ ctx, cfg, dispatcher, replyResolver });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("routes when OriginatingChannel differs from Provider", async () => {
